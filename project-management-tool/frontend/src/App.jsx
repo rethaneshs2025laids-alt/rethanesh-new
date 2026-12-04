@@ -1,0 +1,72 @@
+import {useCallback,useEffect,useMemo,useState} from 'react'
+import {Activity,ArrowUpRight,BriefcaseBusiness,CalendarDays,CheckCircle2,ChevronDown,ClipboardList,Clock3,FolderKanban,LayoutDashboard,ListTodo,MoreHorizontal,Plus,Search,Settings2,Target,Trash2,Users,Workflow} from 'lucide-react'
+import {api} from './api'
+import Modal from './components/Modal'
+
+const today=()=>new Date().toISOString().slice(0,10)
+const blankProject={name:'',description:'',owner:'',status:'ACTIVE',startDate:today(),endDate:''}
+const blankTask={title:'',description:'',assignee:'',priority:'MEDIUM',status:'TODO',dueDate:'',projectId:''}
+const pretty=s=>String(s||'').replaceAll('_',' ').toLowerCase().replace(/\\b\\w/g,c=>c.toUpperCase())
+const dateLabel=d=>d?new Date(`${d}T00:00:00`).toLocaleDateString('en',{month:'short',day:'numeric'}):'No due date'
+
+export default function App(){
+ const [projects,setProjects]=useState([]),[tasks,setTasks]=useState([]),[stats,setStats]=useState({})
+ const [page,setPage]=useState('Overview'),[projectFilter,setProjectFilter]=useState('ALL')
+ const [statusFilter,setStatusFilter]=useState('ALL'),[priorityFilter,setPriorityFilter]=useState('ALL'),[search,setSearch]=useState('')
+ const [modal,setModal]=useState(null),[edit,setEdit]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState('')
+ const load=useCallback(async()=>{
+  try{setError('');const [p,t,s]=await Promise.all([api.projects(),api.tasks(),api.dashboard()]);setProjects(p);setTasks(t);setStats(s)}
+  catch(e){setError(e.message||'Could not connect to backend. Start Spring Boot on port 8080.')}finally{setLoading(false)}
+ },[])
+ useEffect(()=>{load()},[load])
+ const filtered=useMemo(()=>tasks.filter(t=>(projectFilter==='ALL'||String(t.project?.id)===projectFilter)&&(statusFilter==='ALL'||t.status===statusFilter)&&(priorityFilter==='ALL'||t.priority===priorityFilter)&&(!search||`${t.title} ${t.assignee} ${t.project?.name}`.toLowerCase().includes(search.toLowerCase()))),[tasks,projectFilter,statusFilter,priorityFilter,search])
+ async function run(fn){try{await fn();await load()}catch(e){setError(e.message)}}
+ async function saveProject(data){const body={...data,startDate:data.startDate||null,endDate:data.endDate||null};await run(()=>edit?api.updateProject(edit.id,body):api.createProject(body));setModal(null);setEdit(null)}
+ async function saveTask(data){const body={...data,projectId:Number(data.projectId),dueDate:data.dueDate||null};await run(()=>edit?api.updateTask(edit.id,body):api.createTask(body));setModal(null);setEdit(null)}
+ function openProject(p=null){setEdit(p);setModal('project')}
+ function openTask(t=null){setEdit(t);setModal('task')}
+ async function removeTask(t){if(confirm(`Delete task "${t.title}"?`))await run(()=>api.deleteTask(t.id))}
+ async function removeProject(p){if(confirm(`Delete "${p.name}" and all its tasks?`))await run(()=>api.deleteProject(p.id))}
+ const projectProgress=p=>{const related=tasks.filter(t=>t.project?.id===p.id);return related.length?Math.round(related.filter(t=>t.status==='DONE').length/related.length*100):0}
+ const nav=[['Overview',LayoutDashboard],['Projects',FolderKanban],['Tasks',ListTodo]]
+ return <div className="app">
+  <aside className="sidebar">
+   <div className="brand"><div className="brand-icon"><Workflow size={21}/></div><div>orbit<span>.</span><small>PROJECT WORKSPACE</small></div></div>
+   <div className="nav-label">WORKSPACE</div><nav>{nav.map(([name,Icon])=><button key={name} className={`nav-link ${page===name?'selected':''}`} onClick={()=>setPage(name)}><Icon size={18}/>{name}{name==='Tasks'&&<span className="nav-count">{tasks.length}</span>}</button>)}</nav>
+   <div className="sidebar-projects"><div className="nav-label">YOUR PROJECTS <button onClick={()=>openProject()}><Plus size={14}/></button></div>{projects.slice(0,5).map(p=><button className="project-nav" key={p.id} onClick={()=>{setPage('Tasks');setProjectFilter(String(p.id))}}><span className="project-dot"/>{p.name}</button>)}</div>
+   <div className="profile"><div className="avatar">D</div><div><b>Workspace member</b><small>Local account</small></div><MoreHorizontal size={18}/></div>
+  </aside>
+  <main className="main">
+   <header className="topbar"><div className="crumb">Workspace <span>/</span> {page}</div><div className="top-actions"><span className="today"><CalendarDays size={15}/>{new Date().toLocaleDateString('en',{weekday:'short',month:'short',day:'numeric'})}</span><div className="avatar small">D</div></div></header>
+   <div className="content">
+    {error&&<div className="alert"><span>{error}</span><button onClick={load}>Retry</button></div>}
+    {page==='Overview'&&<><div className="heading-row"><div><div className="eyebrow">OVERVIEW</div><h1>Good work starts here<span>.</span></h1><p>Here's what's happening across your projects today.</p></div><button className="btn primary" onClick={()=>openProject()}><Plus size={16}/> New project</button></div>
+     <section className="metrics">
+      <Metric icon={FolderKanban} label="Total projects" value={stats.totalProjects??0} note={`${stats.activeProjects??0} active`} tone="purple"/>
+      <Metric icon={ClipboardList} label="Total tasks" value={stats.totalTasks??0} note={`${stats.todoTasks??0} to do`} tone="blue"/>
+      <Metric icon={CheckCircle2} label="Completed" value={stats.completedTasks??0} note={`${stats.completionRate??0}% completion rate`} tone="green"/>
+      <Metric icon={Clock3} label="Overdue tasks" value={stats.overdueTasks??0} note="Need attention" tone="orange"/>
+     </section>
+     <div className="overview-grid"><section className="panel projects-panel"><div className="panel-head"><div><h2>Projects</h2><p>Your active workspaces</p></div><button className="text-btn" onClick={()=>setPage('Projects')}>View all <ArrowUpRight size={14}/></button></div>
+      {projects.length===0?<Empty text="No projects yet. Create your first project."/>:<div className="project-cards">{projects.slice(0,4).map(p=><ProjectCard key={p.id} p={p} progress={projectProgress(p)} onEdit={()=>openProject(p)} onDelete={()=>removeProject(p)} onOpen={()=>{setPage('Tasks');setProjectFilter(String(p.id))}}/>)}</div>}
+     </section><section className="panel activity-panel"><div className="panel-head"><div><h2>Task overview</h2><p>Current task distribution</p></div><Activity size={17} className="muted"/></div>
+      <div className="completion"><div className="ring" style={{'--progress':`${stats.completionRate||0}%`}}><div><b>{stats.completionRate||0}%</b><small>DONE</small></div></div><div><b className="completion-title">Overall progress</b><p className="subtle">Tasks completed across all projects</p></div></div>
+      <div className="status-bars">{[['To do',stats.todoTasks||0,'todo'],['In progress',stats.inProgressTasks||0,'progress'],['Completed',stats.completedTasks||0,'done']].map(([label,value,kind])=><div className="bar-row" key={label}><div><span>{label}</span><b>{value}</b></div><div className="bar"><i className={kind} style={{width:`${stats.totalTasks?value/stats.totalTasks*100:0}%`}}/></div></div>)}</div>
+     </section></div>
+     <section className="panel recent-panel"><div className="panel-head"><div><h2>Recent tasks</h2><p>Latest updates from your team</p></div><button className="text-btn" onClick={()=>setPage('Tasks')}>All tasks <ArrowUpRight size={14}/></button></div><TaskTable tasks={tasks.slice(0,5)} onStatus={ (t,s)=>run(()=>api.status(t.id,s))} onEdit={openTask} onDelete={removeTask}/></section>
+    </>}
+    {page==='Projects'&&<><div className="heading-row"><div><div className="eyebrow">YOUR WORKSPACE</div><h1>Projects</h1><p>Organize your team's work from start to finish.</p></div><button className="btn primary" onClick={()=>openProject()}><Plus size={16}/> New project</button></div><div className="project-grid">{projects.map(p=><ProjectCard key={p.id} p={p} progress={projectProgress(p)} onEdit={()=>openProject(p)} onDelete={()=>removeProject(p)} onOpen={()=>{setPage('Tasks');setProjectFilter(String(p.id))}}/>)}</div>{!projects.length&&<Empty text="No projects yet. Create your first project."/>}</>}
+    {page==='Tasks'&&<><div className="heading-row"><div><div className="eyebrow">WORK TRACKER</div><h1>Tasks</h1><p>Track assignments, priorities and deadlines.</p></div><button className="btn primary" onClick={()=>openTask()}><Plus size={16}/> New task</button></div>
+     <section className="panel task-panel"><div className="toolbar"><div className="search"><Search size={16}/><input placeholder="Search tasks, assignees..." value={search} onChange={e=>setSearch(e.target.value)}/></div><select value={projectFilter} onChange={e=>setProjectFilter(e.target.value)}><option value="ALL">All projects</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="ALL">All statuses</option>{['TODO','IN_PROGRESS','REVIEW','DONE'].map(s=><option key={s} value={s}>{pretty(s)}</option>)}</select><select value={priorityFilter} onChange={e=>setPriorityFilter(e.target.value)}><option value="ALL">All priorities</option>{['LOW','MEDIUM','HIGH','URGENT'].map(s=><option key={s} value={s}>{pretty(s)}</option>)}</select></div><TaskTable tasks={filtered} onStatus={(t,s)=>run(()=>api.status(t.id,s))} onEdit={openTask} onDelete={removeTask}/>{!filtered.length&&<Empty text="No tasks match these filters."/>}</section>
+    </>}
+    <footer>PROJECT MANAGEMENT TOOL <span>BUILT WITH REACT + SPRING BOOT</span></footer>
+   </div>
+  </main>
+  {modal==='project'&&<Modal title={edit?'Edit project':'Create project'} initial={edit||blankProject} onClose={()=>{setModal(null);setEdit(null)}} onSave={saveProject}>{v=><div className="form-grid"><label>Project name<input name="name" defaultValue={v.name} required maxLength="120" placeholder="e.g. Website redesign"/></label><label>Project owner<input name="owner" defaultValue={v.owner} required placeholder="Owner name"/></label><label className="full">Description<textarea name="description" defaultValue={v.description||''} rows="3" placeholder="What is this project about?"/></label><label>Status<select name="status" defaultValue={v.status||'ACTIVE'}><option value="ACTIVE">Active</option><option value="ON_HOLD">On hold</option><option value="COMPLETED">Completed</option></select></label><label>Start date<input type="date" name="startDate" defaultValue={v.startDate||''}/></label><label>End date<input type="date" name="endDate" defaultValue={v.endDate||''}/></label></div>}</Modal>}
+  {modal==='task'&&<Modal title={edit?'Edit task':'Create task'} initial={edit||{...blankTask,projectId:projectFilter==='ALL'?(projects[0]?.id||''):projectFilter}} onClose={()=>{setModal(null);setEdit(null)}} onSave={saveTask}>{v=><div className="form-grid"><label className="full">Task title<input name="title" defaultValue={v.title} required placeholder="What needs to be done?"/></label><label className="full">Description<textarea name="description" defaultValue={v.description||''} rows="3" placeholder="Add some details..."/></label><label>Assignee<input name="assignee" defaultValue={v.assignee} required placeholder="Team member"/></label><label>Project<select name="projectId" defaultValue={v.projectId||projects[0]?.id||''} required>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Priority<select name="priority" defaultValue={v.priority||'MEDIUM'}>{['LOW','MEDIUM','HIGH','URGENT'].map(x=><option key={x} value={x}>{pretty(x)}</option>)}</select></label><label>Status<select name="status" defaultValue={v.status||'TODO'}>{['TODO','IN_PROGRESS','REVIEW','DONE'].map(x=><option key={x} value={x}>{pretty(x)}</option>)}</select></label><label>Due date<input name="dueDate" type="date" defaultValue={v.dueDate||''}/></label></div>}</Modal>}
+ </div>
+}
+function Metric({icon:Icon,label,value,note,tone}){return <div className="metric"><div className={`metric-icon ${tone}`}><Icon size={18}/></div><div className="metric-copy"><span>{label}</span><b>{value}</b><small>{note}</small></div></div>}
+function ProjectCard({p,progress,onEdit,onDelete,onOpen}){return <article className="project-card"><div className="project-card-top"><div className="project-symbol"><BriefcaseBusiness size={18}/></div><div className="card-menu"><button title="Edit project" onClick={onEdit}><Settings2 size={15}/></button><button title="Delete project" onClick={onDelete}><Trash2 size={15}/></button></div></div><button className="project-title" onClick={onOpen}>{p.name}<ArrowUpRight size={14}/></button><p>{p.description||'No description provided.'}</p><div className="project-owner"><div className="mini-avatar">{(p.owner||'?').slice(0,1).toUpperCase()}</div><span>{p.owner}</span><span className={`pill ${p.status.toLowerCase()}`}>{pretty(p.status)}</span></div><div className="progress-label"><span>Progress</span><b>{progress}%</b></div><div className="progress-track"><i style={{width:`${progress}%`}}/></div><div className="project-date"><CalendarDays size={13}/>{dateLabel(p.startDate)} – {dateLabel(p.endDate)}</div></article>}
+function TaskTable({tasks,onStatus,onEdit,onDelete}){return <div className="table-wrap"><table><thead><tr><th>TASK</th><th>PROJECT</th><th>ASSIGNEE</th><th>PRIORITY</th><th>DUE DATE</th><th>STATUS</th><th></th></tr></thead><tbody>{tasks.map(t=><tr key={t.id}><td><div className="task-name"><span className={`task-check ${t.status==='DONE'?'checked':''}`}>{t.status==='DONE'?'✓':''}</span><div><b>{t.title}</b><small>{t.description||'No description'}</small></div></div></td><td>{t.project?.name||'—'}</td><td><span className="assignee"><span className="mini-avatar">{(t.assignee||'?').slice(0,1).toUpperCase()}</span>{t.assignee}</span></td><td><span className={`priority ${t.priority.toLowerCase()}`}><i/>{pretty(t.priority)}</span></td><td>{dateLabel(t.dueDate)}</td><td><select className={`status-select ${t.status.toLowerCase()}`} value={t.status} onChange={e=>onStatus(t,e.target.value)}>{['TODO','IN_PROGRESS','REVIEW','DONE'].map(s=><option key={s} value={s}>{pretty(s)}</option>)}</select></td><td><div className="row-actions"><button title="Edit task" onClick={()=>onEdit(t)}><Settings2 size={14}/></button><button title="Delete task" onClick={()=>onDelete(t)}><Trash2 size={14}/></button></div></td></tr>)}</tbody></table></div>}
+function Empty({text}){return <div className="empty"><Target size={25}/><p>{text}</p></div>}
